@@ -7,6 +7,8 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { FXAAShader } from "three/examples/jsm/shaders/FXAAShader.js";
 import { World } from "./World";
 import { HubPortals, RegionGate } from "./Portals";
 import { SignalWraith } from "./SignalWraith";
@@ -75,16 +77,16 @@ function CinematicPost({ tier }: { tier: QualityTier }) {
   const { gl, scene, camera, size } = useThree();
   const composer = useMemo(() => {
     if (!enabled) return null;
-    // half-float target with MSAA so HDR bloom stays clean and edges stay smooth
-    const target = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType,
-      samples: tier === "high" ? 4 : 2,
-    });
+    // No MSAA on the post target: ANGLE/D3D11 (seen on Intel UHD) resolves a
+    // multisampled half-float target incorrectly, leaving a huge black region.
+    // FXAA at the end of the chain keeps edges smooth on every driver.
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     const c = new EffectComposer(gl, target);
     c.addPass(new RenderPass(scene, camera));
     // low strength / high threshold: only hot portal light and pale highlights bloom
     c.addPass(new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.32, 0.7, 1.1));
     c.addPass(new OutputPass());
+    c.addPass(new ShaderPass(FXAAShader));
     return c;
   }, [enabled, tier, gl, scene, camera]);
 
@@ -92,6 +94,9 @@ function CinematicPost({ tier }: { tier: QualityTier }) {
     if (!composer) return;
     composer.setPixelRatio(gl.getPixelRatio());
     composer.setSize(size.width, size.height);
+    const fxaa = composer.passes[composer.passes.length - 1] as ShaderPass;
+    const pr = gl.getPixelRatio();
+    fxaa.material.uniforms.resolution.value.set(1 / (size.width * pr), 1 / (size.height * pr));
   }, [composer, size, gl]);
 
   useEffect(() => () => composer?.dispose(), [composer]);
